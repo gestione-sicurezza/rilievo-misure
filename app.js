@@ -21,9 +21,9 @@ function fmt(m, u = state.unit) { return `${itNum(m * UNIT[u], decFor(u))} ${u}`
 function safeName(s) { return (s || 'rilievo').replace(/[^\w\-àèéìòù ]+/gi, '_').trim().replace(/\s+/g, '_'); }
 
 let toastTimer;
-function toast(msg) {
+function toast(msg, ms = 2600) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('show');
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), ms);
 }
 
 // ---------------------------------------------------------------- archivio (IndexedDB)
@@ -59,11 +59,11 @@ function makeDXF(entities) {
   p(0, 'SECTION'); p(2, 'ENTITIES');
   for (const e of entities) {
     if (e.t === 'line') {
-      p(0, 'LINE'); p(8, e.layer);
+      p(0, 'LINE'); p(8, e.layer); if (e.color != null) p(62, e.color);
       p(10, n(e.a[0])); p(20, n(e.a[1])); p(30, n(e.a[2] || 0));
       p(11, n(e.b[0])); p(21, n(e.b[1])); p(31, n(e.b[2] || 0));
     } else if (e.t === 'text') {
-      p(0, 'TEXT'); p(8, e.layer);
+      p(0, 'TEXT'); p(8, e.layer); if (e.color != null) p(62, e.color);
       p(10, n(e.p[0])); p(20, n(e.p[1])); p(30, n(e.p[2] || 0));
       p(40, n(e.h)); p(1, dxfText(e.s));
       if (e.rot) p(50, n(e.rot));
@@ -85,12 +85,32 @@ function makeSRT(notes) {
   return notes.map((n, i) => `${i + 1}\r\n${srtTime(n.t)} --> ${srtTime(n.t + 4)}\r\n${noteText(n)}\r\n`).join('\r\n');
 }
 
+// ---------------------------------------------------------------- tipi di tratto (AR)
+const SEG_TYPES = {
+  // aci = colore AutoCAD (gruppo 62) usato nel DXF: 7 bianco/nero, 30 arancio, 4 azzurro, 8 grigio
+  muro: { label: 'Muro', color: '#ffffff', aci: 7 },
+  porta: { label: 'Porta', color: '#ff9f0a', aci: 30 },
+  finestra: { label: 'Finestra', color: '#64d2ff', aci: 4 },
+  altro: { label: 'Altro', color: '#8e8e93', aci: 8 },
+};
+const segType = t => (SEG_TYPES[t] ? t : 'muro');
+const samePt = (a, b) => !!a && !!b && a.length === b.length && a.every((v, i) => v === b[i]);
+// Linee AR normalizzate (anche per elementi salvati prima dei tipi): [{punti, chiusa, tipi}]
+function normLines(lines, types, closed) {
+  return (lines || []).map((pts, i) => ({
+    punti: pts,
+    chiusa: Array.isArray(closed) ? !!closed[i] : pts.length > 3 && samePt(pts[0], pts[pts.length - 1]),
+    tipi: Array.from({ length: Math.max(pts.length - 1, 0) }, (_, j) => segType(types?.[i]?.[j])),
+  })).filter(l => l.punti.length > 1);
+}
+const itemLines = it => normLines(it.lines, it.types, it.closed);
+
 // segmento -> entità DXF con quota testuale (coordinate già nell'unità scelta)
-function segEntities(A, B, layer, label, h) {
+function segEntities(A, B, layer, label, h, color) {
   const ang = Math.atan2(B[1] - A[1], B[0] - A[0]) * 180 / Math.PI;
   const rot = ang > 90 || ang < -90 ? ang + 180 : ang;
   const mid = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2, ((A[2] || 0) + (B[2] || 0)) / 2];
-  return [{ t: 'line', a: A, b: B, layer }, { t: 'text', p: mid, h, s: label, rot, layer: layer + '_QUOTE' }];
+  return [{ t: 'line', a: A, b: B, layer, color }, { t: 'text', p: mid, h, s: label, rot, layer: layer + '_QUOTE', color }];
 }
 
 // ---------------------------------------------------------------- file di ciascun elemento
@@ -99,21 +119,26 @@ async function filesFor(item) {
   const u = state.unit, k = UNIT[u];
   const out = [];
   const T = (name, text, type = 'text/plain') => out.push(new File([text], name, { type }));
-  if (item.type === 'ar') {
-    const o = item.lines.find(l => l.length)?.[0] || [0, 0, 0];
+  const arFiles = (lines, b) => {
+    const o = lines[0]?.punti[0] || [0, 0, 0];
     // AR: x destra, y su, z verso l'utente  ->  CAD: X=x, Y=-z, Z=y
     const cad = p => [(p[0] - o[0]) * k, -(p[2] - o[2]) * k, (p[1] - o[1]) * k];
-    const ents = [], rows = [['Linea', 'Tratto', `Lunghezza (${u})`, 'X1', 'Y1', 'Z1', 'X2', 'Y2', 'Z2']];
-    item.lines.forEach((line, li) => {
+    const ents = [], rows = [['Linea', 'Tratto', 'Tipo', `Lunghezza (${u})`, 'X1', 'Y1', 'Z1', 'X2', 'Y2', 'Z2']];
+    lines.forEach(({ punti: line, tipi }, li) => {
       for (let i = 1; i < line.length; i++) {
-        const A = cad(line[i - 1]), B = cad(line[i]), m = dist3(line[i - 1], line[i]);
-        ents.push(...segEntities(A, B, 'RILIEVO_AR', fmt(m), 0.04 * k));
-        rows.push([li + 1, i, m * k, ...A, ...B]);
+        const A = cad(line[i - 1]), B = cad(line[i]), m = dist3(line[i - 1], line[i]), t = tipi[i - 1];
+        ents.push(...segEntities(A, B, t === 'muro' ? 'RILIEVO_AR' : 'RILIEVO_AR_' + t.toUpperCase(), fmt(m), 0.04 * k, SEG_TYPES[t].aci));
+        rows.push([li + 1, i, SEG_TYPES[t].label, m * k, ...A, ...B]);
       }
     });
-    T(base + '.dxf', makeDXF(ents));
-    T(base + '.csv', csv(rows), 'text/csv');
+    T(b + '.dxf', makeDXF(ents));
+    T(b + '.csv', csv(rows), 'text/csv');
+  };
+  if (item.type === 'ar') {
+    arFiles(itemLines(item), base);
   } else if (item.type === 'video') {
+    const lines = itemLines(item);
+    if (lines.length) arFiles(lines, base + '_AR');
     const ext = /mp4/.test(item.mime) ? 'mp4' : 'webm';
     out.push(new File([item.blob], `${base}.${ext}`, { type: item.mime }));
     if (item.notes.length) {
@@ -180,7 +205,7 @@ function showTab(name) {
 }
 
 // ================================================================= AR (WebXR)
-const AR = { session: null, gl: null, ref: null, hitSrc: null, hit: null, lines: [[]], closed: [], saved: false };
+const AR = { session: null, gl: null, ref: null, hitSrc: null, hit: null, lines: [[]], types: [[]], closed: [], curType: 'muro', saved: false };
 
 async function arInit() {
   let ok = false;
@@ -200,7 +225,7 @@ async function arStart() {
     const session = await navigator.xr.requestSession('immersive-ar', {
       requiredFeatures: ['hit-test', 'dom-overlay'], optionalFeatures: ['camera-access'], domOverlay: { root: overlay },
     });
-    AR.session = session; AR.lines = [[]]; AR.closed = []; AR.saved = false; AR.binding = null; AR.prog = null;
+    AR.session = session; AR.lines = [[]]; AR.types = [[]]; AR.closed = []; arSetType('muro'); AR.sessionId = uid(); AR.saved = false; AR.binding = null; AR.prog = null;
     overlay.hidden = false;
     const glc = document.createElement('canvas');
     AR.glc = glc;
@@ -261,7 +286,7 @@ function arFrame(t, frame) {
   const cur = AR.lines[AR.lines.length - 1];
   let total = 0; for (let i = 1; i < cur.length; i++) total += dist3(cur[i - 1], cur[i]);
   const rec = AR.rec ? `● REC ${fmtTime((performance.now() - AR.recT0) / 1000)} · ` : '';
-  $('#ar-info').textContent = rec + (!hp ? 'Cerca una superficie: muovi lentamente il telefono'
+  $('#ar-info').textContent = rec + `[${SEG_TYPES[AR.curType].label}] ` + (!hp ? 'Cerca una superficie: muovi lentamente il telefono'
     : cur.length > 1 ? `Linea ${AR.lines.length}: totale ${fmt(total)} · distanza ${fmt(AR.range)}`
     : `Distanza dal telefono: ${fmt(AR.range)} — premi + Punto`);
 }
@@ -278,18 +303,18 @@ function drawARScene(ctx, W, H, view, hp, k) {
     if (cw <= 0.01) return null;
     return [(cx / cw + 1) / 2 * W, (1 - cy / cw) / 2 * H];
   };
-  const seg = (a, b, color, dashed) => {
+  const seg = (a, b, color, type, dashed) => {
     const A = proj(a), B = proj(b); if (!A || !B) return;
-    ctx.strokeStyle = color; ctx.lineWidth = 3 * k; ctx.setLineDash(dashed ? [8 * k, 6 * k] : []);
+    ctx.strokeStyle = color; ctx.lineWidth = (type === 'muro' ? 3 : 5) * k; ctx.setLineDash(dashed ? [8 * k, 6 * k] : []);
     ctx.beginPath(); ctx.moveTo(...A); ctx.lineTo(...B); ctx.stroke(); ctx.setLineDash([]);
-    pill(ctx, fmt(dist3(a, b)), (A[0] + B[0]) / 2, (A[1] + B[1]) / 2, k);
+    pill(ctx, `${SEG_TYPES[type].label} ${fmt(dist3(a, b))}`, (A[0] + B[0]) / 2, (A[1] + B[1]) / 2, k);
   };
-  AR.lines.forEach(line => {
-    for (let i = 1; i < line.length; i++) seg(line[i - 1], line[i], '#ffffff');
+  AR.lines.forEach((line, li) => {
+    for (let i = 1; i < line.length; i++) { const t = segType(AR.types[li]?.[i - 1]); seg(line[i - 1], line[i], SEG_TYPES[t].color, t); }
     line.forEach(p => { const q = proj(p); if (q) dot(ctx, q, 6 * k, '#0a84ff'); });
   });
   const cur = AR.lines[AR.lines.length - 1];
-  if (hp && cur.length) seg(cur[cur.length - 1], hp, '#ffd60a', true);
+  if (hp && cur.length) seg(cur[cur.length - 1], hp, '#ffd60a', AR.curType, true);
   const c = hp ? proj(hp) : [W / 2, H / 2];
   if (c) {
     ctx.strokeStyle = hp ? '#2ecc71' : '#ff453a'; ctx.lineWidth = 3 * k;
@@ -346,13 +371,15 @@ async function arRecSaved() {
   const type = (rec.mimeType || 'video/webm').split(';')[0];
   const blob = new Blob(AR.chunks, { type });
   const dur = (performance.now() - AR.recT0) / 1000;
-  await DB.put({ id: uid(), type: 'video', project: state.project, name: `Video AR ${hhmm(new Date())}`, date: Date.now(), blob, mime: type, notes: AR.notes, summary: `${fmtTime(dur)} · ${AR.notes.length} misure AR` });
+  const geo = arSnapshot();
+  await DB.put({ id: uid(), type: 'video', project: state.project, name: `Video AR ${hhmm(new Date())}`, date: Date.now(), sessionId: AR.sessionId, blob, mime: type, notes: AR.notes, durata_s: dur, ...geo, summary: `${fmtTime(dur)} · ${AR.notes.length} misure AR · ${geo.lines.length} linee` });
   toast('Video con misure salvato in Archivio');
 }
 // Quando si registra, ogni nuova misura diventa una nota legata al secondo del video.
-function arNote(a, b, label) {
+// li/seg = indici della linea e del tratto in AR.lines (servono ad arUndo per togliere la nota giusta).
+function arNote(a, b, label, li, seg) {
   if (!AR.rec) return;
-  AR.notes.push({ t: (performance.now() - AR.recT0) / 1000, label, value: +(dist3(a, b) * UNIT[state.unit]).toFixed(decFor(state.unit)), unit: state.unit });
+  AR.notes.push({ t: (performance.now() - AR.recT0) / 1000, li, seg, label, value: +(dist3(a, b) * UNIT[state.unit]).toFixed(decFor(state.unit)), unit: state.unit });
 }
 function dot(ctx, p, r, color) { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(p[0], p[1], r, 0, 7); ctx.fill(); }
 function pill(ctx, text, x, y, scale = 1) {
@@ -362,32 +389,65 @@ function pill(ctx, text, x, y, scale = 1) {
   ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x - w / 2, y - h / 2, w, h, h / 2) : ctx.rect(x - w / 2, y - h / 2, w, h); ctx.fill();
   ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(text, x, y + 1);
 }
+// AR.lines[i] = punti della linea i; AR.types[i][j] = tipo del tratto punti[j] -> punti[j+1]; AR.closed[i] = chiusa con "Chiudi".
+function arSetType(t) {
+  AR.curType = segType(t);
+  document.querySelectorAll('#ar-types button').forEach(b => b.classList.toggle('active', b.dataset.type === AR.curType));
+}
+// Numero della linea come apparirà nel rilievo salvato (arSnapshot scarta le linee con meno di 2 punti).
+function arLineNo(li) { return AR.lines.slice(0, li).filter(l => l.length > 1).length + 1; }
 function arAdd() {
   if (!AR.hit) return toast('Nessuna superficie sotto il mirino');
-  const cur = AR.lines[AR.lines.length - 1];
+  const li = AR.lines.length - 1, cur = AR.lines[li];
   cur.push([AR.hit.x, AR.hit.y, AR.hit.z]);
-  if (cur.length > 1) arNote(cur[cur.length - 2], cur[cur.length - 1], `Linea ${AR.lines.length} tratto ${cur.length - 1}`);
+  if (cur.length > 1) {
+    AR.types[li].push(AR.curType);
+    arNote(cur[cur.length - 2], cur[cur.length - 1], `${SEG_TYPES[AR.curType].label} - linea ${arLineNo(li)} tratto ${cur.length - 1}`, li, cur.length - 2);
+  }
   navigator.vibrate?.(30);
 }
-function arNewLine() { if (AR.lines[AR.lines.length - 1].length) AR.lines.push([]); }
+function arNewLine() { if (AR.lines[AR.lines.length - 1].length) { AR.lines.push([]); AR.types.push([]); } }
 function arCloseLine() {
-  const cur = AR.lines[AR.lines.length - 1];
+  const li = AR.lines.length - 1, cur = AR.lines[li];
   if (cur.length < 3) return toast('Servono almeno 3 punti');
   cur.push(cur[0].slice());
-  arNote(cur[cur.length - 2], cur[cur.length - 1], `Linea ${AR.lines.length} tratto ${cur.length - 1} (chiusura)`);
-  AR.lines.push([]);
+  AR.types[li].push(AR.curType);
+  AR.closed[li] = true;
+  arNote(cur[cur.length - 2], cur[cur.length - 1], `${SEG_TYPES[AR.curType].label} - linea ${arLineNo(li)} tratto ${cur.length - 1} (chiusura)`, li, cur.length - 2);
+  AR.lines.push([]); AR.types.push([]);
 }
 function arUndo() {
-  let cur = AR.lines[AR.lines.length - 1];
-  if (!cur.length && AR.lines.length > 1) { AR.lines.pop(); cur = AR.lines[AR.lines.length - 1]; }
+  let li = AR.lines.length - 1;
+  if (!AR.lines[li].length && li > 0) { AR.lines.pop(); AR.types.pop(); AR.closed.length = li; li--; }
+  const cur = AR.lines[li];
+  if (cur.length > 1) {
+    AR.types[li].pop();
+    // durante la registrazione toglie anche la nota del tratto annullato
+    if (AR.rec) {
+      const seg = cur.length - 2;
+      for (let k = AR.notes.length - 1; k >= 0; k--) if (AR.notes[k].li === li && AR.notes[k].seg === seg) { AR.notes.splice(k, 1); break; }
+    }
+  }
   cur.pop();
+  AR.closed[li] = false;
+}
+// Copia delle linee con almeno un tratto, con tipi e flag di chiusura allineati.
+function arSnapshot() {
+  const out = { lines: [], types: [], closed: [] };
+  AR.lines.forEach((l, i) => {
+    if (l.length < 2) return;
+    out.lines.push(l.map(p => p.slice()));
+    out.types.push(Array.from({ length: l.length - 1 }, (_, j) => segType(AR.types[i]?.[j])));
+    out.closed.push(!!AR.closed[i]);
+  });
+  return out;
 }
 async function arSave() {
-  const lines = AR.lines.filter(l => l.length > 1);
+  const geo = arSnapshot(), lines = geo.lines;
   if (lines.length && !AR.saved) {
     AR.saved = true;
     const n = lines.reduce((s, l) => s + l.length - 1, 0);
-    await DB.put({ id: uid(), type: 'ar', project: state.project, name: `Rilievo AR ${hhmm(new Date())}`, date: Date.now(), lines, summary: `${lines.length} linee, ${n} misure` });
+    await DB.put({ id: uid(), type: 'ar', project: state.project, name: `Rilievo AR ${hhmm(new Date())}`, date: Date.now(), sessionId: AR.sessionId, ...geo, summary: `${lines.length} linee, ${n} misure` });
     toast('Rilievo AR salvato in Archivio');
   }
 }
@@ -445,7 +505,7 @@ async function recSaved() {
   V.rec = null;
   $('#rec-badge').hidden = true; $('#rec-btn').textContent = '● Registra'; $('#note-btn').disabled = true;
   $('#cam-toggle').disabled = false;
-  await DB.put({ id: uid(), type: 'video', project: state.project, name: `Video ${hhmm(new Date())}`, date: Date.now(), blob, mime: blob.type, notes: V.notes, summary: `${fmtTime(duration)} · ${V.notes.length} misure annotate` });
+  await DB.put({ id: uid(), type: 'video', project: state.project, name: `Video ${hhmm(new Date())}`, date: Date.now(), blob, mime: blob.type, notes: V.notes, durata_s: duration, summary: `${fmtTime(duration)} · ${V.notes.length} misure annotate` });
   toast('Video salvato in Archivio');
 }
 function openNote() {
@@ -755,6 +815,75 @@ async function exportProject() {
   shareOrDownload(files, state.project);
 }
 
+// ---------------------------------------------------------------- pacchetto rilievo per Claude Code (formato rilievo-misure/1)
+const r6 = v => Math.round(v * 1e6) / 1e6;
+const isoDate = ms => new Date(ms ?? Date.now()).toISOString();
+const videoExt = it => (/mp4/.test(it.mime || '') ? 'mp4' : 'webm');
+function lineeJSON(it) {
+  return itemLines(it).map(l => ({ punti: l.punti.map(p => p.map(r6)), chiusa: l.chiusa, tipi: l.tipi }));
+}
+// Funzione pura: dagli elementi del progetto al JSON del pacchetto + elenco dei file multimediali da allegare.
+function buildPackage(items, project, unit, now = Date.now()) {
+  const used = new Set(), media = [];
+  const uniq = (base, ext) => {
+    let n = `${base}.${ext}`, i = 2;
+    while (used.has(n.toLowerCase())) n = `${base}_${i++}.${ext}`;
+    used.add(n.toLowerCase()); return n;
+  };
+  // Una sessione AR salvata sia come rilievo 'ar' sia come video AR: la geometria va una sola volta nel pacchetto.
+  // Il video la porta solo se manca il rilievo 'ar' della stessa sessione, e in quel caso solo l'ultimo video della sessione.
+  const sorted = [...items].sort((a, b) => a.date - b.date);
+  const arSessions = new Set(sorted.filter(it => it.type === 'ar' && it.sessionId).map(it => it.sessionId));
+  const lastVideo = new Map();
+  sorted.forEach(it => { if (it.type === 'video' && it.sessionId) lastVideo.set(it.sessionId, it); });
+  const videoHasGeo = it => !it.sessionId || (!arSessions.has(it.sessionId) && lastVideo.get(it.sessionId) === it);
+  const elementi = sorted.map(it => {
+    const head = { tipo: it.type === 'photo' ? 'foto' : it.type, id: it.id, nome: it.name, data: isoDate(it.date) };
+    if (it.type === 'ar') return { ...head, sistema: 'webxr-local-m', linee: lineeJSON(it) };
+    if (it.type === 'video') {
+      const file = uniq(safeName(it.name), videoExt(it)); media.push({ item: it, file });
+      const el = {
+        ...head, file, durata_s: typeof it.durata_s === 'number' ? Math.round(it.durata_s * 10) / 10 : null,
+        note: (it.notes || []).map(n => ({ t: Math.round(n.t * 100) / 100, descrizione: n.label || '', valore: n.value ?? null, unita: n.unit || unit })),
+      };
+      // 'linee' solo per i video registrati in AR (i video normali non hanno il campo lines)
+      if (Array.isArray(it.lines)) {
+        el.linee = videoHasGeo(it) ? lineeJSON(it) : [];
+        if (el.linee.length) el.sistema = 'webxr-local-m';
+      }
+      return el;
+    }
+    if (it.type === 'photo') {
+      const file = uniq(safeName(it.name), 'jpg'); media.push({ item: it, file });
+      const r = it.ref, pl = planeFn(it);
+      const riferimento = !r ? null : r.mode === 'line' ? { modo: 'segmento', lunghezza_m: r6(r.len) }
+        : { modo: 'rettangolo', larghezza_m: r6(r.w), altezza_m: r6(r.h) };
+      const misure = pl ? (it.lines || []).map(l => {
+        const A = pl(l.a).map(r6), B = pl(l.b).map(r6);
+        return { a: A, b: B, lunghezza_m: r6(dist(A, B)), tipo: 'altro' };
+      }) : [];
+      return { ...head, file, riferimento, misure };
+    }
+    return null;
+  }).filter(Boolean);
+  return {
+    json: { formato: 'rilievo-misure/1', progetto: project, esportato: isoDate(now), unita_app: unit, elementi },
+    media,
+  };
+}
+async function exportPackage() {
+  const items = (await DB.all()).filter(i => i.project === state.project);
+  if (!items.length) return toast('Nessun elemento nel progetto ' + state.project);
+  const { json, media } = buildPackage(items, state.project, state.unit);
+  const jf = new File([JSON.stringify(json, null, 1)], `${safeName(state.project)}_rilievo.json`, { type: 'application/json' });
+  const files = [jf, ...media.map(m => new File([m.item.blob], m.file, { type: m.item.type === 'photo' ? 'image/jpeg' : (m.item.mime || m.item.blob.type) }))];
+  let jsonOk = false;
+  try { jsonOk = !!navigator.canShare?.({ files: [jf] }); } catch { }
+  // Se il telefono non permette di condividere il .json, scarico tutto insieme così i file restano uniti.
+  if (!jsonOk) { download(files); return toast(`Scarico il pacchetto (${files.length} file) nella cartella Download: se Chrome chiede di scaricare più file, tocca Consenti, altrimenti video e foto mancano. Poi invialo al PC da lì`, 9000); }
+  shareOrDownload(files, `${state.project} - pacchetto rilievo`);
+}
+
 // ================================================================= avvio
 async function main() {
   await DB.open();
@@ -768,8 +897,12 @@ async function main() {
   arInit();
   $('#ar-start').onclick = arStart;
   $('#ar-add').onclick = arAdd; $('#ar-newline').onclick = arNewLine; $('#ar-close').onclick = arCloseLine;
+  $('#export-project').onclick = exportProject;
+  $('#export-package').onclick = exportPackage;
   $('#ar-undo').onclick = arUndo; $('#ar-rec').onclick = arRecToggle; $('#ar-save').onclick = async () => { await arSave(); AR.session?.end(); };
   $('#ar-overlay').addEventListener('beforexrselect', e => e.preventDefault());
+  $('#ar-types').addEventListener('click', e => { const b = e.target.closest('button[data-type]'); if (b) { arSetType(b.dataset.type); navigator.vibrate?.(15); } });
+  arSetType(AR.curType);
 
   // Video
   $('#cam-toggle').onclick = () => (V.stream ? camOff() : camOn());

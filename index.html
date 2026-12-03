@@ -41,10 +41,11 @@
     <ol class="steps">
       <li>Muovi lentamente il telefono finché il mirino diventa <b>verde</b> sul pavimento o sulla parete.</li>
       <li>Punta il mirino sul primo spigolo e premi <b>+ Punto</b>; poi sul secondo, e così via: ogni tratto mostra la sua misura.</li>
+      <li>Prima di premere + Punto scegli in basso il <b>tipo di tratto</b>: <b>Muro</b> (bianco), <b>Porta</b> (arancione), <b>Finestra</b> (azzurro) o <b>Altro</b> (grigio). Il tipo vale per i tratti successivi finché non lo cambi; per una porta nel muro misura il muro fino allo stipite, passa a Porta per la luce, poi torna a Muro.</li>
       <li><b>Nuova linea</b> inizia un'altra misura separata. <b>Chiudi</b> unisce l'ultimo punto al primo (perimetro di una stanza).</li>
       <li><b>● Rec</b> registra il video con le misure disegnate sopra (e l'audio): ogni tratto misurato durante la registrazione viene anche annotato al suo secondo del video.</li>
       <li>Sotto il mirino vedi sempre la <b>distanza</b> tra telefono e punto inquadrato, come un metro laser.</li>
-      <li><b>Salva</b>: il rilievo va in Archivio, da dove lo esporti in DXF per AutoCAD.</li>
+      <li><b>Salva</b>: il rilievo va in Archivio, da dove lo esporti in DXF per AutoCAD oppure come <b>Pacchetto per AutoCAD (Claude)</b> per far disegnare la pianta al PC.</li>
     </ol>
     <p class="hint"><b>Nota:</b> l'app non sa da sola quali spigoli vuoi misurare: li indichi tu col mirino, le misure le calcola lei.</p>
     <p class="hint">Precisione tipica: 1–2 cm su distanze di qualche metro. Per misure di precisione usa un metro laser e annota il valore in modalità Video.</p>
@@ -91,8 +92,19 @@
   <!-- ===== ARCHIVIO ===== -->
   <section id="tab-archive" class="tab">
     <div class="bar">
-      <button id="export-project" class="primary">Esporta tutto il progetto</button>
+      <button id="export-package" class="primary">Pacchetto per AutoCAD (Claude)</button>
+      <button id="export-project">Esporta tutto il progetto</button>
     </div>
+    <details class="hint">
+      <summary>Come ottenere la pianta in AutoCAD dal PC</summary>
+      <ol class="steps">
+        <li>In <b>Misura AR</b> rileva la stanza (tipo Muro/Porta/Finestra per ogni tratto, <b>Chiudi</b> per il perimetro) e, se vuoi, premi <b>● Rec</b> per registrare anche il video con le misure (nel pacchetto la stanza compare una sola volta).</li>
+        <li>Qui in <b>Archivio</b>, con il nome del progetto giusto in alto, premi <b>Pacchetto per AutoCAD (Claude)</b>: crea il file <i>&lt;progetto&gt;_rilievo.json</i> più i video e le foto del progetto.</li>
+        <li>Manda tutti i file al PC: WhatsApp Web, Google Drive o cavo USB (se il telefono non li condivide, li trovi nella cartella <b>Download</b>; se Chrome chiede di consentire il download di più file, tocca <b>Consenti</b>, altrimenti video e foto non vengono salvati).</li>
+        <li>Sul PC mettili insieme nella cartella <b>rilievi\&lt;progetto&gt;\</b> dentro la cartella del progetto.</li>
+        <li>Apri Claude Code nella cartella del progetto e scrivi: <b>crea la pianta dal rilievo</b>. Ottieni un file DXF da aprire in AutoCAD LT.</li>
+      </ol>
+    </details>
     <p class="hint">Tutto resta salvato sul telefono. "Invia" apre la condivisione (WhatsApp, email, Drive…); "Scarica" salva i file. Il DXF si apre direttamente in AutoCAD.</p>
     <div id="archive-list"></div>
   </section>
@@ -102,6 +114,13 @@
 <div id="ar-overlay" hidden>
   <canvas id="ar-canvas"></canvas>
   <div id="ar-info">Cerca una superficie…</div>
+  <div class="ar-bottom">
+  <div id="ar-types" class="ar-types" role="group" aria-label="Tipo di tratto">
+    <button data-type="muro" class="t-muro active">Muro</button>
+    <button data-type="porta" class="t-porta">Porta</button>
+    <button data-type="finestra" class="t-finestra">Finestra</button>
+    <button data-type="altro" class="t-altro">Altro</button>
+  </div>
   <div class="ar-bar">
     <button id="ar-rec" class="rec" disabled>● Rec</button>
     <button id="ar-undo">Annulla</button>
@@ -109,6 +128,7 @@
     <button id="ar-close">Chiudi</button>
     <button id="ar-add" class="primary">+ Punto</button>
     <button id="ar-save">Salva</button>
+  </div>
   </div>
 </div>
 
