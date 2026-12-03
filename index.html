@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f3b57">
+<title>Rilievo Misure</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Rilievo Misure</h1>
+  <div class="settings">
+    <label>Progetto <input id="project" type="text" autocomplete="off"></label>
+    <label>Unità
+      <select id="unit">
+        <option value="m">m</option>
+        <option value="cm">cm</option>
+        <option value="mm">mm</option>
+      </select>
+    </label>
+  </div>
+</header>
+
+<nav id="tabs">
+  <button data-tab="ar" class="active">Misura AR</button>
+  <button data-tab="video">Video</button>
+  <button data-tab="photo">Misura foto</button>
+  <button data-tab="archive">Archivio</button>
+</nav>
+
+<main>
+  <!-- ===== AR ===== -->
+  <section id="tab-ar" class="tab active">
+    <h2>Misura con la fotocamera (realtà aumentata)</h2>
+    <p id="ar-status" class="hint">Controllo se il telefono supporta la realtà aumentata…</p>
+    <button id="ar-start" class="big primary" disabled>Avvia misura AR</button>
+    <ol class="steps">
+      <li>Muovi lentamente il telefono finché il mirino diventa <b>verde</b> sul pavimento o sulla parete.</li>
+      <li>Punta il mirino sul primo spigolo e premi <b>+ Punto</b>; poi sul secondo, e così via: ogni tratto mostra la sua misura.</li>
+      <li><b>Nuova linea</b> inizia un'altra misura separata. <b>Chiudi</b> unisce l'ultimo punto al primo (perimetro di una stanza).</li>
+      <li><b>Salva</b>: il rilievo va in Archivio, da dove lo esporti in DXF per AutoCAD.</li>
+    </ol>
+    <p class="hint">Precisione tipica: 1–2 cm su distanze di qualche metro. Per misure di precisione usa un metro laser e annota il valore in modalità Video.</p>
+  </section>
+
+  <!-- ===== VIDEO ===== -->
+  <section id="tab-video" class="tab">
+    <div class="camwrap">
+      <video id="cam" playsinline muted autoplay></video>
+      <div id="rec-badge" hidden>● <span id="rec-time">00:00</span></div>
+      <div id="cam-off" class="cam-off">Fotocamera spenta</div>
+    </div>
+    <div class="bar">
+      <button id="cam-toggle">Accendi fotocamera</button>
+      <button id="rec-btn" class="primary" disabled>● Registra</button>
+      <button id="note-btn" disabled>+ Misura</button>
+      <button id="snap-btn" disabled>Foto</button>
+    </div>
+    <p class="hint">Mentre registri premi <b>+ Misura</b> per annotare un valore (es. "Larghezza porta 90 cm"): resta legato al secondo del video e viene esportato come sottotitolo (.srt) e tabella (.csv). Puoi anche dettare le misure a voce: l'audio viene registrato.</p>
+    <ul id="live-notes" class="notes"></ul>
+  </section>
+
+  <!-- ===== FOTO ===== -->
+  <section id="tab-photo" class="tab">
+    <div class="bar">
+      <label class="btn">Carica foto<input id="photo-file" type="file" accept="image/*" hidden></label>
+      <button data-tool="refline">Rif. segmento</button>
+      <button data-tool="refrect">Rif. rettangolo</button>
+      <button data-tool="measure" class="active">Misura</button>
+      <button data-tool="pan">Sposta/Zoom</button>
+      <button id="photo-undo">Annulla</button>
+    </div>
+    <p id="photo-hint" class="hint">Carica una foto, scattane una dalla scheda Video o estrai un fotogramma da un video in Archivio.</p>
+    <div class="canvaswrap"><canvas id="photo-canvas"></canvas></div>
+    <details class="hint">
+      <summary>Come si misura su una foto</summary>
+      <p><b>Rif. segmento</b>: trascina una linea su qualcosa di cui conosci la lunghezza (un foglio A4 = 29,7 cm, una piastrella, una misura presa col laser) e inseriscila. Vale per gli oggetti sullo stesso piano, fotografati di fronte.</p>
+      <p><b>Rif. rettangolo</b> (consigliato): tocca i 4 angoli di un rettangolo noto — nell'ordine alto‑sinistra, alto‑destra, basso‑destra, basso‑sinistra — e inserisci larghezza e altezza. L'app corregge la prospettiva, quindi la foto può essere anche di sbieco: ogni misura su quel piano (facciata, parete, pavimento) è corretta.</p>
+      <p><b>Misura</b>: trascina per tracciare una linea. Trascina un estremo esistente per correggerlo. Con due dita fai zoom.</p>
+    </details>
+  </section>
+
+  <!-- ===== ARCHIVIO ===== -->
+  <section id="tab-archive" class="tab">
+    <div class="bar">
+      <button id="export-project" class="primary">Esporta tutto il progetto</button>
+    </div>
+    <p class="hint">Tutto resta salvato sul telefono. "Invia" apre la condivisione (WhatsApp, email, Drive…); "Scarica" salva i file. Il DXF si apre direttamente in AutoCAD.</p>
+    <div id="archive-list"></div>
+  </section>
+</main>
+
+<!-- Overlay mostrato durante la sessione AR -->
+<div id="ar-overlay" hidden>
+  <canvas id="ar-canvas"></canvas>
+  <div id="ar-info">Cerca una superficie…</div>
+  <div class="ar-bar">
+    <button id="ar-undo">Annulla</button>
+    <button id="ar-newline">Nuova linea</button>
+    <button id="ar-close">Chiudi</button>
+    <button id="ar-add" class="primary">+ Punto</button>
+    <button id="ar-save">Salva</button>
+  </div>
+</div>
+
+<dialog id="note-dlg">
+  <form method="dialog" id="note-form">
+    <h3>Annota misura <span id="note-time"></span></h3>
+    <label>Cosa misuri
+      <input id="note-label" list="note-sugg" autocomplete="off" placeholder="es. Larghezza porta">
+    </label>
+    <datalist id="note-sugg">
+      <option value="Larghezza"><option value="Altezza"><option value="Profondità">
+      <option value="Lunghezza parete"><option value="Porta"><option value="Finestra">
+      <option value="Altezza soffitto"><option value="Spessore muro"><option value="Davanzale">
+    </datalist>
+    <label>Valore
+      <span class="row"><input id="note-value" inputmode="decimal" autocomplete="off" placeholder="0"><select id="note-unit"><option>m</option><option>cm</option><option>mm</option></select></span>
+    </label>
+    <div class="bar">
+      <button value="cancel" formnovalidate>Annulla</button>
+      <button value="ok" class="primary">Salva</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="play-dlg">
+  <h3 id="play-title"></h3>
+  <video id="player" controls playsinline></video>
+  <div class="bar">
+    <button id="play-frame" class="primary">Misura questo fotogramma</button>
+    <button id="play-close">Chiudi</button>
+  </div>
+  <ul id="play-notes" class="notes"></ul>
+</dialog>
+
+<div id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>
