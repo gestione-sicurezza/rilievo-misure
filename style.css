@@ -67,3 +67,7 @@ dialog input,dialog select{font-size:17px;padding:10px;border:1px solid #c5ced8;
 .ar-types button.active{border-color:#fff;background:rgba(0,0,0,.85)}
 .ar-types .t-muro{color:#fff}.ar-types .t-porta{color:#ff9f0a}.ar-types .t-finestra{color:#64d2ff}.ar-types .t-altro{color:#c7c7cc}
 .ar-types .t-porta.active{border-color:#ff9f0a}.ar-types .t-finestra.active{border-color:#64d2ff}.ar-types .t-altro.active{border-color:#8e8e93}
+#install{background:#eaf6e8;border-bottom:1px solid var(--gs);padding:10px 12px;font-size:15px}
+#install .bar{margin:8px 0 0}
+a.btn{text-decoration:none;display:inline-block}
+a.btn.primary{background:var(--acc);border-color:var(--acc);color:#fff}

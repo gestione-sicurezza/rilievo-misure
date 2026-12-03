@@ -1,5 +1,5 @@
 // Cache dell'app per funzionare anche senza rete in cantiere.
-const CACHE = 'rilievo-v4';
+const CACHE = 'rilievo-v5';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'logo-gs.png'];
 
 self.addEventListener('install', e => {

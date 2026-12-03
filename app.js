@@ -939,5 +939,40 @@ async function main() {
   };
 
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+  installBanner();
+}
+
+// ---------------------------------------------------------------- installazione sul telefono
+let installEvt = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; installBanner(); });
+addEventListener('appinstalled', () => { $('#install').hidden = true; toast('App installata: trovi l\'icona GS sulla schermata Home'); });
+function installBanner() {
+  const box = $('#install'); if (!box) return;
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  if (standalone || sessionStorage.getItem('noInstall')) { box.hidden = true; return; }
+  const ua = navigator.userAgent;
+  const ios = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const android = /Android/.test(ua);
+  // browser interni di WhatsApp, Facebook, Instagram, Telegram, Gmail...
+  const inApp = /WhatsApp|FBAN|FBAV|Instagram|Telegram|; wv\)|GSA\//.test(ua);
+  const text = $('#install-text'), btn = $('#install-btn'), chrome = $('#open-chrome');
+  btn.hidden = chrome.hidden = true;
+  if (android && inApp) {
+    text.innerHTML = '<b>Per installare l\'app aprila in Chrome.</b> Sei nel browser interno di un\'altra app (es. WhatsApp), che non permette l\'installazione.';
+    chrome.href = `intent://${location.host}${location.pathname}#Intent;scheme=https;package=com.android.chrome;end`;
+    chrome.hidden = false;
+  } else if (ios && (inApp || !/Safari/.test(ua) || /CriOS|FxiOS|EdgiOS/.test(ua))) {
+    text.innerHTML = '<b>Per installare l\'app aprila in Safari:</b> tocca i tre puntini o "Apri nel browser", poi in Safari <b>Condividi ⬆︎ → Aggiungi alla schermata Home</b>.';
+  } else if (ios) {
+    text.innerHTML = '<b>Installa l\'app:</b> tocca <b>Condividi ⬆︎</b> in basso, poi <b>Aggiungi alla schermata Home</b>.';
+  } else if (installEvt) {
+    text.innerHTML = '<b>Installa l\'app sul telefono</b>: avrai l\'icona GS sulla schermata Home e funzionerà anche senza rete.';
+    btn.hidden = false;
+  } else if (android) {
+    text.innerHTML = '<b>Installa l\'app:</b> menu <b>⋮</b> di Chrome in alto a destra → <b>Installa app</b> (o <b>Aggiungi a schermata Home</b>).';
+  } else { box.hidden = true; return; }
+  box.hidden = false;
+  btn.onclick = async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice; installEvt = null; installBanner(); };
+  $('#install-close').onclick = () => { sessionStorage.setItem('noInstall', '1'); box.hidden = true; };
 }
 main();
