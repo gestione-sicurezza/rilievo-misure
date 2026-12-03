@@ -198,14 +198,19 @@ async function arStart() {
   const overlay = $('#ar-overlay');
   try {
     const session = await navigator.xr.requestSession('immersive-ar', {
-      requiredFeatures: ['hit-test', 'dom-overlay'], domOverlay: { root: overlay },
+      requiredFeatures: ['hit-test', 'dom-overlay'], optionalFeatures: ['camera-access'], domOverlay: { root: overlay },
     });
-    AR.session = session; AR.lines = [[]]; AR.closed = []; AR.saved = false;
+    AR.session = session; AR.lines = [[]]; AR.closed = []; AR.saved = false; AR.binding = null; AR.prog = null;
     overlay.hidden = false;
     const glc = document.createElement('canvas');
-    AR.gl = glc.getContext('webgl', { xrCompatible: true, alpha: true });
+    AR.glc = glc;
+    AR.gl = glc.getContext('webgl', { xrCompatible: true, alpha: true, preserveDrawingBuffer: true });
     await AR.gl.makeXRCompatible?.();
     session.updateRenderState({ baseLayer: new XRWebGLLayer(session, AR.gl) });
+    const camOk = (session.enabledFeatures || []).includes('camera-access') && window.XRWebGLBinding;
+    if (camOk) AR.binding = new XRWebGLBinding(session, AR.gl);
+    $('#ar-rec').disabled = !camOk;
+    $('#ar-rec').textContent = '● Rec';
     AR.ref = await session.requestReferenceSpace('local');
     const viewer = await session.requestReferenceSpace('viewer');
     AR.hitSrc = await session.requestHitTestSource({ space: viewer });
@@ -230,8 +235,40 @@ function arFrame(t, frame) {
   if (!pose) { $('#ar-info').textContent = 'Muovi lentamente il telefono…'; return; }
   const hits = frame.getHitTestResults(AR.hitSrc);
   AR.hit = hits.length ? hits[0].getPose(AR.ref).transform.position : null;
+  const hp = AR.hit ? [AR.hit.x, AR.hit.y, AR.hit.z] : null;
+  const cam = pose.transform.position;
+  AR.range = hp ? dist3(hp, [cam.x, cam.y, cam.z]) : null;
 
-  const view = pose.views[0], V = view.transform.inverse.matrix, P = view.projectionMatrix;
+  const view = pose.views[0];
+  drawARScene(ctx, W, H, view, hp, 1);
+
+  // registrazione: immagine della fotocamera + misure disegnate sopra
+  if (AR.rec && AR.binding && view.camera) {
+    const camW = view.camera.width, camH = view.camera.height;
+    const tex = AR.binding.getCameraImage(view.camera);
+    if (tex) {
+      drawCameraTexture(gl, tex, camW, camH);
+      const comp = AR.comp;
+      if (comp.width !== camW) { comp.width = camW; comp.height = camH; }
+      const c2 = comp.getContext('2d');
+      c2.drawImage(AR.glc, 0, 0);
+      drawARScene(c2, camW, camH, view, hp, camH / H);
+      pill(c2, `● ${fmtTime((performance.now() - AR.recT0) / 1000)}`, 60 * camH / H, 24 * camH / H, camH / H);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+  }
+
+  const cur = AR.lines[AR.lines.length - 1];
+  let total = 0; for (let i = 1; i < cur.length; i++) total += dist3(cur[i - 1], cur[i]);
+  const rec = AR.rec ? `● REC ${fmtTime((performance.now() - AR.recT0) / 1000)} · ` : '';
+  $('#ar-info').textContent = rec + (!hp ? 'Cerca una superficie: muovi lentamente il telefono'
+    : cur.length > 1 ? `Linea ${AR.lines.length}: totale ${fmt(total)} · distanza ${fmt(AR.range)}`
+    : `Distanza dal telefono: ${fmt(AR.range)} — premi + Punto`);
+}
+
+// Disegna linee, misure e mirino su un canvas 2D grande W×H (schermo o video).
+function drawARScene(ctx, W, H, view, hp, k) {
+  const V = view.transform.inverse.matrix, P = view.projectionMatrix;
   const proj = p => {
     const x = p[0], y = p[1], z = p[2];
     const vx = V[0] * x + V[4] * y + V[8] * z + V[12], vy = V[1] * x + V[5] * y + V[9] * z + V[13];
@@ -241,29 +278,81 @@ function arFrame(t, frame) {
     if (cw <= 0.01) return null;
     return [(cx / cw + 1) / 2 * W, (1 - cy / cw) / 2 * H];
   };
-  const hp = AR.hit ? [AR.hit.x, AR.hit.y, AR.hit.z] : null;
   const seg = (a, b, color, dashed) => {
     const A = proj(a), B = proj(b); if (!A || !B) return;
-    ctx.strokeStyle = color; ctx.lineWidth = 3; ctx.setLineDash(dashed ? [8, 6] : []);
+    ctx.strokeStyle = color; ctx.lineWidth = 3 * k; ctx.setLineDash(dashed ? [8 * k, 6 * k] : []);
     ctx.beginPath(); ctx.moveTo(...A); ctx.lineTo(...B); ctx.stroke(); ctx.setLineDash([]);
-    pill(ctx, fmt(dist3(a, b)), (A[0] + B[0]) / 2, (A[1] + B[1]) / 2);
+    pill(ctx, fmt(dist3(a, b)), (A[0] + B[0]) / 2, (A[1] + B[1]) / 2, k);
   };
   AR.lines.forEach(line => {
     for (let i = 1; i < line.length; i++) seg(line[i - 1], line[i], '#ffffff');
-    line.forEach(p => { const q = proj(p); if (q) dot(ctx, q, 6, '#0a84ff'); });
+    line.forEach(p => { const q = proj(p); if (q) dot(ctx, q, 6 * k, '#0a84ff'); });
   });
   const cur = AR.lines[AR.lines.length - 1];
   if (hp && cur.length) seg(cur[cur.length - 1], hp, '#ffd60a', true);
-  // mirino
   const c = hp ? proj(hp) : [W / 2, H / 2];
   if (c) {
-    ctx.strokeStyle = hp ? '#2ecc71' : '#ff453a'; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.arc(c[0], c[1], 18, 0, 7); ctx.stroke();
-    dot(ctx, c, 3, ctx.strokeStyle);
+    ctx.strokeStyle = hp ? '#2ecc71' : '#ff453a'; ctx.lineWidth = 3 * k;
+    ctx.beginPath(); ctx.arc(c[0], c[1], 18 * k, 0, 7); ctx.stroke();
+    dot(ctx, c, 3 * k, ctx.strokeStyle);
+    if (hp && AR.range != null) pill(ctx, fmt(AR.range), c[0], c[1] + 38 * k, k);
   }
-  let total = 0; for (let i = 1; i < cur.length; i++) total += dist3(cur[i - 1], cur[i]);
-  $('#ar-info').textContent = !hp ? 'Cerca una superficie: muovi lentamente il telefono'
-    : cur.length > 1 ? `Linea ${AR.lines.length}: totale ${fmt(total)}` : 'Punta il mirino e premi + Punto';
+}
+
+// Copia la texture della fotocamera AR sul canvas WebGL (fuori schermo).
+function drawCameraTexture(gl, tex, w, h) {
+  if (!AR.prog) {
+    const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
+    const p = gl.createProgram();
+    gl.attachShader(p, sh(gl.VERTEX_SHADER, 'attribute vec2 a;varying vec2 v;void main(){v=a*0.5+0.5;gl_Position=vec4(a,0.,1.);}'));
+    gl.attachShader(p, sh(gl.FRAGMENT_SHADER, 'precision mediump float;uniform sampler2D t;varying vec2 v;void main(){gl_FragColor=texture2D(t,v);}'));
+    gl.linkProgram(p);
+    const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    AR.prog = { p, buf, a: gl.getAttribLocation(p, 'a'), t: gl.getUniformLocation(p, 't') };
+  }
+  const { p, buf, a, t } = AR.prog;
+  if (AR.glc.width !== w) { AR.glc.width = w; AR.glc.height = h; }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, w, h);
+  gl.useProgram(p);
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(t, 0);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+}
+
+async function arRecToggle() {
+  if (AR.rec) return AR.rec.stop();
+  AR.comp = AR.comp || document.createElement('canvas');
+  AR.comp.width = 2; AR.comp.height = 2;
+  const stream = AR.comp.captureStream(30);
+  try {
+    AR.mic = await navigator.mediaDevices.getUserMedia({ audio: true });
+    AR.mic.getAudioTracks().forEach(tr => stream.addTrack(tr));
+  } catch { AR.mic = null; }
+  const mime = pickMime();
+  AR.chunks = []; AR.notes = [];
+  AR.rec = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 6e6 } : undefined);
+  AR.rec.ondataavailable = e => e.data.size && AR.chunks.push(e.data);
+  AR.rec.onstop = arRecSaved;
+  AR.recT0 = performance.now();
+  AR.rec.start(1000);
+  $('#ar-rec').textContent = '■ Stop';
+}
+async function arRecSaved() {
+  const rec = AR.rec; AR.rec = null;
+  AR.mic?.getTracks().forEach(t => t.stop()); AR.mic = null;
+  $('#ar-rec').textContent = '● Rec';
+  const type = (rec.mimeType || 'video/webm').split(';')[0];
+  const blob = new Blob(AR.chunks, { type });
+  const dur = (performance.now() - AR.recT0) / 1000;
+  await DB.put({ id: uid(), type: 'video', project: state.project, name: `Video AR ${hhmm(new Date())}`, date: Date.now(), blob, mime: type, notes: AR.notes, summary: `${fmtTime(dur)} · ${AR.notes.length} misure AR` });
+  toast('Video con misure salvato in Archivio');
+}
+// Quando si registra, ogni nuova misura diventa una nota legata al secondo del video.
+function arNote(a, b, label) {
+  if (!AR.rec) return;
+  AR.notes.push({ t: (performance.now() - AR.recT0) / 1000, label, value: +(dist3(a, b) * UNIT[state.unit]).toFixed(decFor(state.unit)), unit: state.unit });
 }
 function dot(ctx, p, r, color) { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(p[0], p[1], r, 0, 7); ctx.fill(); }
 function pill(ctx, text, x, y, scale = 1) {
@@ -275,14 +364,18 @@ function pill(ctx, text, x, y, scale = 1) {
 }
 function arAdd() {
   if (!AR.hit) return toast('Nessuna superficie sotto il mirino');
-  AR.lines[AR.lines.length - 1].push([AR.hit.x, AR.hit.y, AR.hit.z]);
+  const cur = AR.lines[AR.lines.length - 1];
+  cur.push([AR.hit.x, AR.hit.y, AR.hit.z]);
+  if (cur.length > 1) arNote(cur[cur.length - 2], cur[cur.length - 1], `Linea ${AR.lines.length} tratto ${cur.length - 1}`);
   navigator.vibrate?.(30);
 }
 function arNewLine() { if (AR.lines[AR.lines.length - 1].length) AR.lines.push([]); }
 function arCloseLine() {
   const cur = AR.lines[AR.lines.length - 1];
   if (cur.length < 3) return toast('Servono almeno 3 punti');
-  cur.push(cur[0].slice()); AR.lines.push([]);
+  cur.push(cur[0].slice());
+  arNote(cur[cur.length - 2], cur[cur.length - 1], `Linea ${AR.lines.length} tratto ${cur.length - 1} (chiusura)`);
+  AR.lines.push([]);
 }
 function arUndo() {
   let cur = AR.lines[AR.lines.length - 1];
@@ -299,6 +392,7 @@ async function arSave() {
   }
 }
 async function arEnded() {
+  if (AR.rec) AR.rec.stop();
   await arSave();
   $('#ar-overlay').hidden = true; AR.session = null; AR.hitSrc = null;
 }
@@ -674,7 +768,7 @@ async function main() {
   arInit();
   $('#ar-start').onclick = arStart;
   $('#ar-add').onclick = arAdd; $('#ar-newline').onclick = arNewLine; $('#ar-close').onclick = arCloseLine;
-  $('#ar-undo').onclick = arUndo; $('#ar-save').onclick = async () => { await arSave(); AR.session?.end(); };
+  $('#ar-undo').onclick = arUndo; $('#ar-rec').onclick = arRecToggle; $('#ar-save').onclick = async () => { await arSave(); AR.session?.end(); };
   $('#ar-overlay').addEventListener('beforexrselect', e => e.preventDefault());
 
   // Video

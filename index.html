@@ -42,8 +42,11 @@
       <li>Muovi lentamente il telefono finché il mirino diventa <b>verde</b> sul pavimento o sulla parete.</li>
       <li>Punta il mirino sul primo spigolo e premi <b>+ Punto</b>; poi sul secondo, e così via: ogni tratto mostra la sua misura.</li>
       <li><b>Nuova linea</b> inizia un'altra misura separata. <b>Chiudi</b> unisce l'ultimo punto al primo (perimetro di una stanza).</li>
+      <li><b>● Rec</b> registra il video con le misure disegnate sopra (e l'audio): ogni tratto misurato durante la registrazione viene anche annotato al suo secondo del video.</li>
+      <li>Sotto il mirino vedi sempre la <b>distanza</b> tra telefono e punto inquadrato, come un metro laser.</li>
       <li><b>Salva</b>: il rilievo va in Archivio, da dove lo esporti in DXF per AutoCAD.</li>
     </ol>
+    <p class="hint"><b>Nota:</b> l'app non sa da sola quali spigoli vuoi misurare: li indichi tu col mirino, le misure le calcola lei.</p>
     <p class="hint">Precisione tipica: 1–2 cm su distanze di qualche metro. Per misure di precisione usa un metro laser e annota il valore in modalità Video.</p>
   </section>
 
@@ -60,6 +63,7 @@
       <button id="note-btn" disabled>+ Misura</button>
       <button id="snap-btn" disabled>Foto</button>
     </div>
+    <p class="hint"><b>Vuoi le misure calcolate nel video?</b> Su Android usa la scheda <b>Misura AR</b> e premi <b>● Rec</b>: questo video normale non misura da solo.</p>
     <p class="hint">Mentre registri premi <b>+ Misura</b> per annotare un valore (es. "Larghezza porta 90 cm"): resta legato al secondo del video e viene esportato come sottotitolo (.srt) e tabella (.csv). Puoi anche dettare le misure a voce: l'audio viene registrato.</p>
     <ul id="live-notes" class="notes"></ul>
   </section>
@@ -99,6 +103,7 @@
   <canvas id="ar-canvas"></canvas>
   <div id="ar-info">Cerca una superficie…</div>
   <div class="ar-bar">
+    <button id="ar-rec" class="rec" disabled>● Rec</button>
     <button id="ar-undo">Annulla</button>
     <button id="ar-newline">Nuova linea</button>
     <button id="ar-close">Chiudi</button>
